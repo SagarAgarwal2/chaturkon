@@ -1,0 +1,13 @@
+id,store_name,city,tier,size,brand,bays,monthly_enquiries,label
+1,Malviya Nagar,Jaipur,Metro,Large,A,8,430,Store 1 · Malviya Nagar
+2,Vaishali Nagar,Jaipur,Metro,Large,B,8,410,Store 2 · Vaishali Nagar
+3,Tonk Road,Jaipur,Metro,Large,A,8,450,Store 3 · Tonk Road
+4,Sitapura,Jaipur,Metro,Mid,B,6,330,Store 4 · Sitapura
+5,Sohna Road,Gurugram,Metro,Large,A,8,440,Store 5 · Sohna Road
+6,Jagatpura,Jaipur,Metro,Mid,B,6,320,Store 6 · Jagatpura
+7,Ajmer,Ajmer,Tier-2/3,Mid,A,6,240,Store 7 · Ajmer
+8,Kota,Kota,Tier-2/3,Mid,B,6,250,Store 8 · Kota
+9,Sikar,Sikar,Tier-2/3,Small,A,5,190,Store 9 · Sikar
+10,Alwar,Alwar,Tier-2/3,Mid,B,6,230,Store 10 · Alwar
+11,Bhilwara,Bhilwara,Tier-2/3,Small,A,5,180,Store 11 · Bhilwara
+12,Jhunjhunu,Jhunjhunu,Tier-2/3,Small,B,5,170,Store 12 · Jhunjhunu

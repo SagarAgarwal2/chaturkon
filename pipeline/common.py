@@ -1,15 +1,19 @@
-"""Shared loading, governed metric definitions and rupee assumptions."""
+"""Shared loading from Dataset C (dataset final/arc_pulse.sqlite), governed metrics, and rupee assumptions."""
 from __future__ import annotations
 
+import json
+import sqlite3
+import warnings
 from pathlib import Path
 
-import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
-RAW = ROOT / "data" / "raw"
+RAW = ROOT / "data" / "raw"  # legacy Dataset A folder (kept untouched)
+DATASET_C = ROOT / "dataset final"
+DB_PATH = DATASET_C / "arc_pulse.sqlite"
 ARTIFACTS = ROOT / "artifacts"
 ARTIFACTS.mkdir(exist_ok=True)
 
@@ -29,8 +33,15 @@ ASSUMPTIONS = {
 }
 
 
-def load(name: str, dates=("date",)) -> pd.DataFrame:
-    df = pd.read_csv(RAW / f"{name}.csv")
+def connect_ro() -> sqlite3.Connection:
+    if not DB_PATH.exists():
+        raise FileNotFoundError(f"Missing Dataset C database: {DB_PATH}")
+    return sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+
+
+def query(sql: str, dates: tuple[str, ...] = ()) -> pd.DataFrame:
+    with connect_ro() as db:
+        df = pd.read_sql_query(sql, db)
     for c in dates:
         if c in df.columns:
             df[c] = pd.to_datetime(df[c])
@@ -38,7 +49,26 @@ def load(name: str, dates=("date",)) -> pd.DataFrame:
 
 
 def stores() -> pd.DataFrame:
-    return load("stores")
+    return query(
+        "SELECT id AS store_id, store_name, city, tier, size, brand, bays, monthly_enquiries, label "
+        "FROM store ORDER BY id"
+    )
+
+
+def load_feedback() -> pd.DataFrame:
+    """Read logged T1 actions/outcomes from artifacts/feedback.jsonl."""
+    fb_path = ARTIFACTS / "feedback.jsonl"
+    if not fb_path.exists():
+        return pd.DataFrame(columns=["ts", "card_id", "outcome", "note"])
+    rows = []
+    for line in fb_path.read_text().splitlines():
+        line = line.strip()
+        if line:
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=["ts", "card_id", "outcome", "note"])
 
 
 def inr(x: float) -> str:
@@ -51,7 +81,6 @@ def inr(x: float) -> str:
     if x >= 1e5:
         return f"{sign}₹{x / 1e5:.1f} L"
     s = f"{x:,.0f}"
-    # Indian digit grouping
     if len(s.replace(",", "")) > 3:
         n = s.replace(",", "")
         head, tail = n[:-3], n[-3:]

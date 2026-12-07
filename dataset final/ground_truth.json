@@ -1,9 +1,11 @@
 {
   "as_of": "2026-11-30",
+  "dataset": "Dataset C (Unified Realistic Prototype)",
   "planted": {
     "slow_lead_response_store": 4,
     "service_promise_miss_store": 9,
     "poor_photo_store": 10,
+    "low_survey_volume_store": 12,
     "pushy_advisor_obvious": "FA-03-1",
     "pushy_advisor_targeted": "FA-08-2",
     "mix_explained_advisor": "FA-03-2"
