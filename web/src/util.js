@@ -1,4 +1,4 @@
-// Formatting, Mint/Indigo weather-chart scale, UUID feedback, and in-browser LogNormal AFT conditional survival predictor.
+// Formatting, semantic heatmap scale, UUID feedback, and in-browser LogNormal AFT conditional survival predictor.
 
 export function inr(x, short = true) {
   if (x === null || x === undefined || Number.isNaN(x)) return "—";
@@ -12,7 +12,7 @@ export function inr(x, short = true) {
 export const pct = (v, d = 0) => `${Number(v).toFixed(d)}%`;
 
 export function fmtKpi(kpi, v) {
-  if (v === null || v === undefined) return "—";
+  if (v === null || xIsNullish(v)) return "—";
   switch (kpi.unit) {
     case "%": return `${v.toFixed(1)}%`;
     case "min": return `${Math.round(v)} min`;
@@ -22,13 +22,17 @@ export function fmtKpi(kpi, v) {
   }
 }
 
+function xIsNullish(v) {
+  return v === undefined || Number.isNaN(v);
+}
+
 export const SCALE = [
-  { key: "much-better", label: "Well ahead", color: "#00C4B4", ink: "#10302D", border: "#00C4B4" },
-  { key: "better", label: "Ahead", color: "#DFF5F2", ink: "#00574F", border: "#00C4B4" },
-  { key: "normal", label: "In line", color: "#EAEEFF", ink: "#2F3F94", border: "#7B9CFF" },
-  { key: "worse", label: "Behind", color: "#7B9CFF", ink: "#10213F", border: "#7B9CFF" },
-  { key: "much-worse", label: "Outlier", color: "#3E55C8", ink: "#FFFFFF", border: "#3E55C8" },
-  { key: "insuff", label: "Insufficient data", color: "#F1F5F4", ink: "#4C6864", border: "#9FB4B0", hatched: true },
+  { key: "much-better", label: "Well ahead", color: "#CCFBF1", ink: "#0F766E", border: "#5EEAD4" },
+  { key: "better", label: "Ahead", color: "#ECFDF5", ink: "#047857", border: "#A7F3D0" },
+  { key: "normal", label: "In line", color: "#F8FAFC", ink: "#475569", border: "#E2E8F0" },
+  { key: "worse", label: "Behind", color: "#FEF3C7", ink: "#92400E", border: "#FCD34D" },
+  { key: "much-worse", label: "Outlier", color: "#FEE2E2", ink: "#B91C1C", border: "#FCA5A5" },
+  { key: "insuff", label: "Low data", color: "#F1F5F9", ink: "#64748B", border: "#CBD5E1", hatched: true },
 ];
 
 export function binFor(severity, flagged, status) {
@@ -144,4 +148,11 @@ export function loadDone() {
 }
 export function saveDone(d) {
   try { localStorage.setItem("pulse-done", JSON.stringify(d)); } catch (e) { /* ignore */ }
+}
+
+export function loadEvents() {
+  try { return JSON.parse(localStorage.getItem("pulse-events") || "{}"); } catch (e) { return {}; }
+}
+export function saveEvents(e) {
+  try { localStorage.setItem("pulse-events", JSON.stringify(e)); } catch (err) { /* ignore */ }
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ActionCard } from "../App.jsx";
 import { Dumbbell, LineChart } from "../charts.jsx";
 import { SCALE, binFor, fmtKpi } from "../util.js";
@@ -9,7 +9,7 @@ const SHORT = {
   promise_miss_rate: "Late", fni_attach: "F&I", front_gross_per_unit: "Gross",
 };
 
-/** Weather-chart field: stores × KPIs, showing outlier vs normal vs insufficient_data (hatched). */
+/** Stores × KPIs heatmap showing peer-adjusted outliers vs normal vs insufficient data. */
 export function Heatmap({ data, view = "peer", selected, selectedKpi, onPick, compact }) {
   const b = data.benchmark;
   const stores = data.stores;
@@ -22,7 +22,7 @@ export function Heatmap({ data, view = "peer", selected, selectedKpi, onPick, co
   let lastTier = null;
   return (
     <div className="hm-wrap">
-      <div className="hm" style={{ gridTemplateColumns: `minmax(108px, 1.25fr) repeat(${kpis.length}, minmax(0, 1fr))` }}>
+      <div className="hm" style={{ gridTemplateColumns: `minmax(108px, 1.2fr) repeat(${kpis.length}, minmax(0, 1fr))` }}>
         <div className="hm-h" />
         {kpis.map((k) => <div key={k.key} className="hm-h" title={k.definition}>{SHORT[k.key] || k.label}</div>)}
         {stores.map((s) => {
@@ -59,7 +59,7 @@ export function Heatmap({ data, view = "peer", selected, selectedKpi, onPick, co
                     style={{
                       background: bin.color,
                       color: bin.ink,
-                      borderColor: isSel ? "#1E3B38" : (bin.key === "normal" || bin.key === "better" ? bin.border : "transparent"),
+                      borderColor: isSel ? "#0F172A" : bin.border,
                     }}
                     onClick={() => onPick && onPick(s.store_id, k.key)}
                     title={
@@ -81,15 +81,14 @@ export function Heatmap({ data, view = "peer", selected, selectedKpi, onPick, co
           <span key={s.key}>
             <i style={{
               background: s.color,
-              border: s.hatched ? "1.5px dashed #7D9893" : (s.key === "better" || s.key === "normal" ? `1px solid ${s.border}` : undefined),
-              boxShadow: s.key === "much-worse" ? "inset 0 0 0 2px #FFFFFF, 0 0 0 2px #3E55C8" : undefined,
+              border: s.hatched ? "1px dashed #94A3B8" : `1px solid ${s.border}`,
             }} />
             {s.label}
           </span>
         ))}
         <em>
           {view === "peer"
-            ? `Same-tier peers · BH FDR q < 0.10 across ${b.multiple_testing?.tested_cells || 119} tested cells (${b.multiple_testing?.insufficient_data_cells || 1} hatched insufficient data)`
+            ? `Same-tier peers · BH FDR q < 0.10 across ${b.multiple_testing?.tested_cells || 119} tested cells (${b.multiple_testing?.insufficient_data_cells || 1} insufficient data)`
             : `Flat group average (unadjusted — ${b.multiple_testing?.expected_chance_flags_unadjusted || 5.4} chance false flags expected)`}
         </em>
       </div>
@@ -101,6 +100,13 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
   const b = data.benchmark;
   const [view, setView] = useState("peer");
   const [pick, setPick] = useState({ store: focusStore || 4, kpi: "close_rate" });
+
+  useEffect(() => {
+    if (focusStore && focusStore !== pick.store) {
+      setPick((prev) => ({ ...prev, store: focusStore }));
+    }
+  }, [focusStore]);
+
   const store = data.stores.find((s) => s.store_id === pick.store) || data.stores[0];
   const rc = b.root_causes.filter((r) => r.store_id === pick.store);
   const kpi = b.kpis.find((k) => k.key === pick.kpi) || b.kpis[0];
@@ -111,6 +117,7 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
   const onPick = (sid, k) => {
     setPick({ store: sid, kpi: k || pick.kpi });
     setFocusStore(sid);
+    history.replaceState(null, "", `#stores?store=${sid}`);
   };
 
   const trend = useMemo(() => {
@@ -119,16 +126,16 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
     const ids = data.stores.filter((s) => s.tier === tier).map((s) => s.store_id);
     const idx = (m) => months.indexOf(m);
     const series = ids.filter((id) => id !== pick.store).map((id) => ({
-      name: `Store ${id}`, color: "#B8C6C3", width: 1.8, dim: true,
+      name: `Store ${id}`, color: "#CBD5E1", width: 1.5, dim: true,
       points: b.close_rate_trend.filter((r) => r.store_id === id).map((r) => ({ x: idx(r.month), y: r.value })),
     }));
     const med = months.map((m, i) => {
       const v = b.close_rate_trend.filter((r) => r.month === m && ids.includes(r.store_id) && r.store_id !== pick.store).map((r) => r.value).sort((a, z) => a - z);
       return { x: i, y: v[Math.floor(v.length / 2)] };
     });
-    series.push({ name: `${tier} peer median`, color: "#00C4B4", width: 3.5, points: med, label: "Peer median" });
+    series.push({ name: `${tier} peer median`, color: "#0F766E", width: 2.5, points: med, label: "Peer median" });
     series.push({
-      name: `Store ${pick.store}`, color: "#3E55C8", width: 5, label: `Store ${pick.store}`,
+      name: `Store ${pick.store}`, color: "#DC2626", width: 3.5, label: `Store ${pick.store}`,
       points: b.close_rate_trend.filter((r) => r.store_id === pick.store).map((r) => ({ x: idx(r.month), y: r.value })),
     });
     return { months, series };
@@ -143,14 +150,14 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
       ? <>{rc[0].title} <span className="hl-italic">{rc[0].headline}.</span></>
       : storeInsuff.length
         ? <>Store {pick.store} has insufficient survey volume to judge CSI. <span className="hl-italic">{storeInsuff[0].insufficient_note}</span></>
-        : <>Store {pick.store} sits within its {store.tier} peer band. <span className="hl-italic">Tap Store 4, Store 9, or Store 12 to inspect flags and low-data states.</span></>;
+        : <>Store {pick.store} sits within its {store.tier} peer band. <span className="hl-italic">Click Store 4, Store 9, or Store 12 to inspect flags and low-data states.</span></>;
 
   return (
     <>
       <section className="band head">
         <div className="page-pills">
           <span className="page-pill">Stores</span>
-          <span className="page-subpill">Window {b.window.start} to {b.window.end} · 10 KPIs incl. Unlogged %</span>
+          <span className="page-subpill">{b.window.start} to {b.window.end} · 10 KPIs incl. Unlogged %</span>
         </div>
         <h1>{headline}</h1>
         <p className="lede">
@@ -161,7 +168,10 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
       <section className="band split">
         <div className="panel">
           <div className="panel-h">
-            <h2>{view === "peer" ? `${mt.peer_flagged_cells} BH-confirmed outliers (plus ${mt.insufficient_data_cells} insufficient data)` : `${mt.flat_flagged_cells} flat group-average flags`}</h2>
+            <div>
+              <h2>{view === "peer" ? `${mt.peer_flagged_cells} BH-confirmed outliers (${mt.insufficient_data_cells} low-data)` : `${mt.flat_flagged_cells} flat group-average flags`}</h2>
+              <span className="hint">Click any cell to inspect store &amp; KPI evidence</span>
+            </div>
             <div className="seg" role="tablist" aria-label="Comparison mode">
               <button type="button" className={view === "peer" ? "on" : ""} onClick={() => setView("peer")}>True peers (FDR)</button>
               <button type="button" className={view === "flat" ? "on" : ""} onClick={() => setView("flat")}>Group average</button>
@@ -170,7 +180,7 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
           <Heatmap data={data} view={view} selected={pick.store} selectedKpi={pick.kpi} onPick={onPick} />
         </div>
 
-        <div className="col">
+        <div className="col sticky-col">
           <div className="sel-card">
             <small>{store.city} · {store.tier} · {store.size} · Brand {store.brand}</small>
             <h2>Store {store.store_id} · {store.store_name}</h2>
@@ -195,14 +205,14 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
           {rc.length ? rc.map((r) => (
             <ActionCard key={r.id} card={r} done={done[r.id]} onDone={(id) => markDone(id)} />
           )) : storeInsuff.length ? (
-            <div className="panel" style={{ borderColor: "#7D9893", background: "#F6FBFA" }}>
+            <div className="panel">
               <h2>Cannot judge Service CSI yet (Insufficient Data)</h2>
               <p className="prose">{storeInsuff[0].insufficient_note}</p>
-              <p className="note">Pulse intentionally withholds performance judgement here rather than declaring &ldquo;healthy&rdquo;. Action: trigger automated SMS/WhatsApp survey prompts after bay closeout.</p>
+              <p className="note">Pulse intentionally withholds performance judgement here rather than declaring &ldquo;healthy&rdquo;. Trigger automated SMS/WhatsApp survey prompts after bay closeout.</p>
             </div>
           ) : (
             <div className="panel quiet">
-              <h2>Inside peer range across tested KPIs.</h2>
+              <h2>Inside peer range across tested KPIs</h2>
               <p className="prose">No KPI at Store {store.store_id} breaches BH FDR q &lt; 0.10 once peer tier, store-month dispersion, and sample size are accounted for.</p>
             </div>
           )}
@@ -213,7 +223,7 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
         <section className="band split" key={`tree${r.id}`}>
           <div className="panel">
             <h2>Where Store {r.store_id} loses buyers</h2>
-            <p className="lede sm">Log-multiplicative funnel decomposition across mature 30-day enquiries:</p>
+            <p className="lede sm">Log-multiplicative funnel decomposition across mature 30-day enquiries</p>
             {r.driver_tree.map((t) => (
               <Dumbbell
                 key={t.step}
@@ -236,10 +246,10 @@ export default function Stores({ data, done, markDone, focusStore, setFocusStore
 
           <div className="panel">
             <h2>Close rate, month by month</h2>
-            <p className="lede sm">Store {r.store_id} persists below peers across mature months:</p>
+            <p className="lede sm">Store {r.store_id} persists below peers across mature months</p>
             <LineChart
               series={trend.series}
-              height={260}
+              height={250}
               xFmt={(i) => { const m = trend.months[i]; return m ? new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short" }) : ""; }}
               yFmt={(v) => `${v.toFixed(0)}%`}
               note="Mature 30-day close rate trend"

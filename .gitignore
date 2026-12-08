@@ -1,4 +1,8 @@
 web/node_modules/
 web/public/*.json
 __pycache__/
+*.pyc
+.pytest_cache/
+.venv/
 artifacts/feedback.jsonl
+artifacts/card_lifecycle.jsonl

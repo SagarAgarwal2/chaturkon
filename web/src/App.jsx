@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { inr, loadDone, makePredictor, saveDone, sendFeedback, transitionCard } from "./util.js";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { inr, loadDone, loadEvents, makePredictor, saveDone, saveEvents, sendFeedback, transitionCard } from "./util.js";
 import Today from "./views/Today.jsx";
 import Stores from "./views/Stores.jsx";
 import Customers from "./views/Customers.jsx";
@@ -19,13 +19,21 @@ const VIEWS = [
 ];
 
 export const QUESTIONS = [
-  { q: "Who should we call this week?", view: "customers" },
-  { q: "Why is Store 4 below its peers?", view: "stores", store: 4 },
-  { q: "Which cars need attention today?", view: "cars" },
-  { q: "Which advisors need a review?", view: "fni" },
+  { q: "Who should we call this week?", view: "customers", tag: "Customers" },
+  { q: "Why is Store 4 below its peers?", view: "stores", store: 4, tag: "Stores" },
+  { q: "Which cars need attention today?", view: "cars", tag: "Used cars" },
+  { q: "Which advisors need a review?", view: "fni", tag: "F&I" },
 ];
 
-// G32: Strict matching — off-script queries never half-match a wrong module
+function parseHash() {
+  const raw = (location.hash || "").slice(1);
+  const [viewPart, queryPart] = raw.split("?");
+  const view = VIEWS.some((v) => v.id === viewPart) ? viewPart : "today";
+  const params = new URLSearchParams(queryPart || "");
+  const storeParam = Number(params.get("store"));
+  return { view, store: Number.isFinite(storeParam) && storeParam > 0 ? storeParam : null };
+}
+
 function route(q) {
   const s = q.toLowerCase().trim();
   const store = s.match(/store\s*(\d+)/);
@@ -40,26 +48,25 @@ function route(q) {
   return null;
 }
 
-function tierBadgeClass(tier) {
-  if (tier === "Proven (holdout)") return "proven";
-  if (tier === "Lift: Proven · ₹: Estimate") return "proven";
+export function tierBadgeClass(tier) {
+  if (tier === "Proven (holdout)" || tier === "Lift: Proven · ₹: Estimate") return "proven";
   if (tier === "Exposure") return "exposure";
   return "estimate";
 }
 
-/** G29: Clean 4-line manager card + collapsed Evidence & math drawer. */
 export function ActionCard({ card, done, onDone, compact }) {
   const tier = card.proof_tier || (card.rupees ? "Estimate" : "Exposure");
+  const tierCls = tierBadgeClass(tier);
   const ev = card.evidence_summary || card.evidence || {};
   return (
-    <article className={`acard ${done ? "is-done" : ""}`}>
+    <article className={`acard tier-${tierCls} ${done ? "is-done" : ""}`}>
       <header>
         <div>
-          <span className={`proof-pill ${tierBadgeClass(tier)}`}>{tier}</span>
-          {card.stage && card.stage !== "new" && (
-            <span className="badge" style={{ marginLeft: 6 }}>{card.stage}</span>
-          )}
-          <h3 style={{ marginTop: 6 }}>{card.title}</h3>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span className={`proof-pill ${tierCls}`}>{tier}</span>
+            {card.stage && card.stage !== "new" && <span className="badge">{card.stage}</span>}
+          </div>
+          <h3>{card.title}</h3>
         </div>
         {card.rupee_label || card.rupees ? (
           <div className="rupee-box">
@@ -69,35 +76,35 @@ export function ActionCard({ card, done, onDone, compact }) {
         ) : null}
       </header>
 
-      {/* Line 1: What's wrong */}
       {card.headline && <p className="ahead">{card.headline}</p>}
-      {/* Line 2: Why (concise plain English) */}
       {(card.why || (card.reasons && card.reasons[0])) && (
-        <p className="prose" style={{ margin: "6px 0" }}>{card.why || card.reasons[0]}</p>
+        <p className="prose">{card.why || card.reasons[0]}</p>
       )}
       {card.what_if && <p className="whatif"><b>Expected move:</b> {card.what_if}</p>}
 
-      {/* Line 3 & 4: Who acts + action button */}
       {!compact && (card.action || card.text) && (
         <footer>
-          <div>
+          <div style={{ flex: "1 1 220px" }}>
             <small>Next move · {card.owner}</small>
             <p>{card.action || card.text}</p>
           </div>
-          <button type="button" className={done ? "btn lg ghost" : "btn lg"} onClick={() => onDone && onDone(card.id || card.ref)}>
-            {done ? "Sent ✓ · tap to undo" : "Send to T1"}
+          <button
+            type="button"
+            className={done ? "btn sm dark-done" : "btn sm"}
+            onClick={() => onDone && onDone(card.id || card.ref)}
+          >
+            {done ? "Sent ✓ · Undo" : "Send to T1"}
           </button>
         </footer>
       )}
 
-      {/* Collapsed Evidence Drawer (statistics hidden unless expanded) */}
       <details className="evidence-drawer">
         <summary>Evidence &amp; math</summary>
         <div className="evidence-body">
           {card.reasons && card.reasons.map((r) => <div key={r}>• {r}</div>)}
           {card.raw_note && <div>• {card.raw_note}</div>}
           {Object.keys(ev).length > 0 && (
-            <div style={{ fontFamily: "monospace", fontSize: 12 }}>
+            <div style={{ fontFamily: "monospace", fontSize: 11.5 }}>
               {Object.entries(ev).map(([k, v]) => `${k}: ${v}`).join(" · ")}
             </div>
           )}
@@ -108,46 +115,66 @@ export function ActionCard({ card, done, onDone, compact }) {
 }
 
 export default function App() {
+  const initial = parseHash();
   const [data, setData] = useState(null);
   const [model, setModel] = useState(null);
   const [err, setErr] = useState(null);
-  const [view, setView] = useState(() => {
-    const h = (location.hash || "").slice(1);
-    return VIEWS.some((v) => v.id === h) ? h : "today";
-  });
-  const [focusStore, setFocusStore] = useState(4);
+  const [view, setView] = useState(initial.view);
+  const [focusStore, setFocusStore] = useState(initial.store || 4);
   const [ask, setAsk] = useState("");
-  const [askHit, setAskHit] = useState(null);
-  const [askHint, setAskHint] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const [askMiss, setAskMiss] = useState(false);
   const [done, setDone] = useState(loadDone);
-  const [eventMap, setEventMap] = useState({});
+  const [eventMap, setEventMap] = useState(loadEvents);
   const [toast, setToast] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const toastTimer = useRef(null);
+  const askRef = useRef(null);
+
+  const loadArtifacts = async () => {
+    const [p, m] = await Promise.all([fetch("/pulse.json"), fetch("/dts_model.json")]);
+    if (!p.ok || !m.ok) throw new Error("data files missing");
+    setData(await p.json());
+    setModel(await m.json());
+  };
 
   useEffect(() => {
-    (async () => {
-      try {
-        const [p, m] = await Promise.all([fetch("/pulse.json"), fetch("/dts_model.json")]);
-        if (!p.ok || !m.ok) throw new Error("data files missing");
-        setData(await p.json());
-        setModel(await m.json());
-      } catch (e) { setErr(String(e)); }
-    })();
+    loadArtifacts().catch((e) => setErr(String(e)));
     const onHash = () => {
-      const h = (location.hash || "").slice(1);
-      if (VIEWS.some((v) => v.id === h)) setView(h);
+      const parsed = parseHash();
+      setView(parsed.view);
+      if (parsed.store) setFocusStore(parsed.store);
+    };
+    const onDocClick = (e) => {
+      if (askRef.current && !askRef.current.contains(e.target)) {
+        setAskOpen(false);
+      }
     };
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    document.addEventListener("mousedown", onDocClick);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      document.removeEventListener("mousedown", onDocClick);
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
   }, []);
+
+  const showToast = (msg) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3200);
+  };
 
   const predict = useMemo(() => (model ? makePredictor(model) : null), [model]);
 
   const go = (v, store) => {
+    const nextStore = store || focusStore;
     if (store) setFocusStore(store);
     setView(v);
-    setAskHit(null);
-    setAskHint(false);
-    if (location.hash !== `#${v}`) history.replaceState(null, "", `#${v}`);
+    setAskOpen(false);
+    setAskMiss(false);
+    const nextHash = v === "stores" && nextStore ? `#${v}?store=${nextStore}` : `#${v}`;
+    if (location.hash !== nextHash) history.replaceState(null, "", nextHash);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -159,88 +186,162 @@ export default function App() {
     if (wasDone) {
       await sendFeedback(id, "undone", eventMap[id] || null);
       await transitionCard(id, "new");
-      setToast(customUndoMsg || "Undone. Card reverted cleanly.");
+      showToast(customUndoMsg || "Undone. Card reverted cleanly.");
     } else {
       const r = await sendFeedback(id, outcome);
-      if (r.event_id) setEventMap((prev) => ({ ...prev, [id]: r.event_id }));
+      if (r.event_id) {
+        const nextEv = { ...eventMap, [id]: r.event_id };
+        setEventMap(nextEv);
+        saveEvents(nextEv);
+      }
       await transitionCard(id, outcome === "done" ? "done" : "sent");
-      setToast(r.where === "api" ? "Logged with UUID & updated T1 card lifecycle." : "Logged on this device (static preview).");
+      showToast(r.where === "api" ? "Logged with UUID & updated T1 card lifecycle." : "Logged locally (static preview).");
     }
-    setTimeout(() => setToast(null), 3200);
   };
 
   const submitAsk = (q) => {
     const r = route(q);
     if (!r) {
-      setAskHit(null);
-      setAskHint(true);
+      setAskMiss(true);
+      setAskOpen(true);
       return;
     }
-    setAskHit(r);
-    setAskHint(false);
+    setAskMiss(false);
+    setAskOpen(false);
+    go(r.view, r.store);
   };
 
-  if (err) return <p className="boot">Couldn&rsquo;t load artifacts ({err}). Run <code>.venv/bin/python pipeline/run_all.py</code>.</p>;
-  if (!data || !predict) return <p className="boot">ARC Pulse · loading latest validated batch…</p>;
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const res = await fetch("/api/refresh", { method: "POST", headers: { "X-Pulse-Role": "manager" } });
+      if (!res.ok) throw new Error("API refresh unavailable");
+      let active = true;
+      while (active) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const st = await fetch("/api/refresh/status").then((r) => r.json());
+        active = !!st.running;
+        if (!active && st.last_error) throw new Error(st.last_error);
+      }
+      await loadArtifacts();
+      showToast("Batch refreshed and artifacts reloaded.");
+    } catch (e) {
+      showToast("Refresh requires live API server.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  if (err) {
+    return <p className="boot">Couldn&rsquo;t load artifacts ({err}). Run <code>python pipeline/run_all.py</code>.</p>;
+  }
+  if (!data || !predict) {
+    return <p className="boot">ARC Pulse · loading latest validated batch…</p>;
+  }
 
   const props = { data, model, predict, go, done, markDone, focusStore, setFocusStore };
-  const showChips = view === "today" || askHint;
+  const asOfText = new Date(data.meta.as_of + "T00:00:00").toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 
   return (
-    <div className="app">
-      <header className="top">
-        <button type="button" className="brand" onClick={() => go("today")}>
-          <span className="brand-mark" aria-hidden="true">
-            <span className="brand-pill" />
-            <span className="brand-dot" />
-          </span>
-          <span>
-            <b>ARC Pulse</b>
-            <small>beside Tekion ARC · as of {new Date(data.meta.as_of + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · run {data.meta.run_id?.slice(0, 8)}</small>
-          </span>
-        </button>
-        <span className="status-pill">Dataset C · {data.stores.length} stores · audited</span>
+    <div className="shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <button type="button" className="brand" onClick={() => go("today")}>
+            <span className="brand-mark" aria-hidden="true">AP</span>
+            <span className="brand-text">
+              <b>ARC Pulse</b>
+              <small>beside Tekion ARC · {asOfText}</small>
+            </span>
+          </button>
+
+          <nav className="nav" aria-label="Screens">
+            {VIEWS.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                className={view === v.id ? "on" : ""}
+                aria-current={view === v.id ? "page" : undefined}
+                onClick={() => go(v.id)}
+              >
+                {v.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="top-tools">
+            <div className="ask-box" ref={askRef}>
+              <form
+                className="ask-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitAsk(ask);
+                }}
+              >
+                <span className="ask-icon" aria-hidden="true">⌕</span>
+                <input
+                  id="ask-input"
+                  value={ask}
+                  onFocus={() => setAskOpen(true)}
+                  onChange={(e) => {
+                    setAsk(e.target.value);
+                    setAskMiss(false);
+                    setAskOpen(true);
+                  }}
+                  placeholder="Ask Pulse a question…"
+                  aria-label="Ask Pulse"
+                />
+                <button className="ask-go" type="submit">Go</button>
+              </form>
+              {askOpen && (
+                <div className="ask-dropdown" role="listbox" aria-label="Operational questions">
+                  {askMiss && (
+                    <div className="ask-drop-msg">
+                      Only these four operational questions are routed reliably — pick one below:
+                    </div>
+                  )}
+                  <div className="ask-drop-head">Operational shortcuts</div>
+                  {QUESTIONS.map((x) => (
+                    <button
+                      key={x.q}
+                      type="button"
+                      className="ask-drop-item"
+                      onClick={() => {
+                        setAsk(x.q);
+                        go(x.view, x.store);
+                      }}
+                    >
+                      <span>{x.q}</span>
+                      <small>{x.tag} →</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <span className="meta-pill" title={`Run ${data.meta.run_id}`}>
+              <span className="meta-dot" />
+              {data.stores.length} stores
+            </span>
+
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              title="Re-run nightly batch pipeline"
+            >
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+        </div>
       </header>
 
-      <section className="ask-wrap" aria-label="Ask Pulse">
-        <label htmlFor="ask-input" className="ask-label">Ask Pulse</label>
-        <form className="ask" onSubmit={(e) => { e.preventDefault(); submitAsk(ask); }}>
-          <input id="ask-input" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask one of the four operational questions below…" />
-          <button className="btn" type="submit">Ask</button>
-        </form>
-        <div aria-live="polite">
-          {askHit && (
-            <div className="ask-hit">
-              <span>Routing to <b>{askHit.label}</b>:</span>
-              <button type="button" className="btn sm" onClick={() => go(askHit.view, askHit.store)}>Open {askHit.label}</button>
-            </div>
-          )}
-          {askHint && (
-            <div className="ask-hint">
-              I can answer these four operational questions reliably — tap one below to jump straight there.
-            </div>
-          )}
-        </div>
-      </section>
-
-      <nav className="nav" aria-label="Screens">
-        {VIEWS.map((v) => (
-          <button key={v.id} type="button" className={view === v.id ? "on" : ""} aria-current={view === v.id ? "page" : undefined} onClick={() => go(v.id)}>
-            {v.label}
-          </button>
-        ))}
-      </nav>
-
-      {showChips && (
-        <div className="chips" role="list">
-          <span className="chips-label">Four operational questions:</span>
-          {QUESTIONS.map((x) => (
-            <button key={x.q} type="button" role="listitem" className="chip" onClick={() => { setAsk(x.q); go(x.view, x.store); }}>“{x.q}”</button>
-          ))}
-        </div>
-      )}
-
-      <main>
+      <main className="app">
         {view === "today" && <Today {...props} />}
         {view === "stores" && <Stores {...props} />}
         {view === "customers" && <Customers {...props} />}
@@ -251,12 +352,10 @@ export default function App() {
       </main>
 
       <footer className="foot">
-        ARC Pulse · Run {data.meta.run_id?.slice(0, 8)} · Dataset SHA {data.meta.dataset_sha256?.slice(0, 10)}.
-        Read-only against DMS; proof tiers separated across flows, one-time lot, and risk exposure.
+        <b>{data.meta.group}</b> · Run <code>{data.meta.run_id?.slice(0, 8)}</code> · Dataset C synthetic benchmark (not live dealership PII). Built beside Tekion ARC via read-only API design.
       </footer>
-      {toast && <div className="toast" role="status">{toast}</div>}
+
+      {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
     </div>
   );
 }
-
-export { inr };

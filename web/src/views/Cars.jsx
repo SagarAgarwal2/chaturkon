@@ -13,9 +13,21 @@ export default function Cars({ data, model, predict, done, markDone }) {
   const d = data.dts;
   const ranges = d.observed_ranges || model?.observed_ranges || {};
   const [store, setStore] = useState(0);
-  const cars = useMemo(() => d.flagged.filter((c) => !store || c.store_id === store), [d, store]);
+  const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState("risk");
+
+  const cars = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = d.flagged
+      .filter((c) => !store || c.store_id === store)
+      .filter((c) => !q || `${c.title} ${c.vehicle_id} ${c.store}`.toLowerCase().includes(q));
+    if (sortBy === "days") return [...list].sort((a, b) => b.days_on_lot - a.days_on_lot);
+    if (sortBy === "rem") return [...list].sort((a, b) => b.forecast - a.forecast);
+    return list;
+  }, [d, store, search, sortBy]);
+
   const [vid, setVid] = useState(d.flagged[0]?.vehicle_id);
-  const car = d.flagged.find((c) => c.vehicle_id === vid) || cars[0];
+  const car = cars.find((c) => c.vehicle_id === vid) || cars[0] || d.flagged[0];
   const [lv, setLv] = useState({});
 
   useEffect(() => {
@@ -44,12 +56,11 @@ export default function Cars({ data, model, predict, done, markDone }) {
     return r && (v < r.p05 || v > r.p95);
   });
 
-  // Issue 2: Rank store ageing exposure fairly by size-normalized exposure per car on lot
   const sv = [...d.store_view].sort((a, b) => (b.cost_at_risk_per_car || 0) - (a.cost_at_risk_per_car || 0));
   const id = `car-${car.vehicle_id}`;
   const isDone = !!done[id];
   const daysRounded = Math.round(saved);
-  const maxDays = Math.max(car.days_on_lot + remNow, car.days_on_lot + remAfter, 75) * 1.05;
+  const maxDays = Math.max(car.days_on_lot + remNow, car.days_on_lot + remAfter, 75) * 1.08;
 
   return (
     <>
@@ -57,7 +68,7 @@ export default function Cars({ data, model, predict, done, markDone }) {
         <div className="page-pills">
           <span className="page-pill">Used cars</span>
           <span className="page-subpill">
-            survival:aft · C-index {d.model.c_index} · MAE {d.model.mae_days}d (naive {d.model.naive_mae_days}d) · 50% PI empirical cov {d.model.interval_coverage_50_pct}%
+            survival:aft · C-index {d.model.c_index} · MAE {d.model.mae_days}d (naive {d.model.naive_mae_days}d) · 50% PI cov {d.model.interval_coverage_50_pct}%
           </span>
         </div>
         <h1>
@@ -65,44 +76,60 @@ export default function Cars({ data, model, predict, done, markDone }) {
           <span className="hl-italic">{inr(d.lot_summary.cost_at_risk)} one-time remaining drag on today&rsquo;s lot.</span>
         </h1>
         <p className="lede">
-          <b>Overdue rule:</b> {d.model.overdue_definition}.{" "}
-          <b>Snapshot discipline:</b> {d.model.train_serve_note}
+          <b>Overdue rule:</b> {d.model.overdue_definition}. {d.model.train_serve_note}
         </p>
       </section>
 
       <section className="band split wide-r">
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="panel">
           <div className="panel-h">
-            <h2>Top slow-moving risks</h2>
-            <label className="sel-l" htmlFor="car-store">Store
-              <select
-                id="car-store"
-                value={store}
-                onChange={(e) => {
-                  const s = Number(e.target.value);
-                  setStore(s);
-                  const f = d.flagged.find((c) => !s || c.store_id === s);
-                  if (f) setVid(f.vehicle_id);
-                }}
-              >
-                <option value={0}>All</option>
-                {[...new Set(d.flagged.map((c) => c.store_id))].sort((a, b) => a - b).map((s) => (
-                  <option key={s} value={s}>Store {s}</option>
-                ))}
-              </select>
-            </label>
+            <h2>Slow-moving queue ({cars.length})</h2>
+            <select
+              id="car-store"
+              aria-label="Filter cars by store"
+              value={store}
+              onChange={(e) => {
+                const s = Number(e.target.value);
+                setStore(s);
+                const f = d.flagged.find((c) => !s || c.store_id === s);
+                if (f) setVid(f.vehicle_id);
+              }}
+            >
+              <option value={0}>All stores</option>
+              {[...new Set(d.flagged.map((c) => c.store_id))].sort((a, b) => a - b).map((s) => (
+                <option key={s} value={s}>Store {s}</option>
+              ))}
+            </select>
+          </div>
+          <div className="toolbar">
+            <input
+              className="input-sm"
+              style={{ flex: "1 1 140px" }}
+              placeholder="Search model or ID…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search cars"
+            />
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort cars">
+              <option value="risk">Sort: Risk</option>
+              <option value="days">Sort: Days sat</option>
+              <option value="rem">Sort: Rem days</option>
+            </select>
           </div>
           <ul className="carlist">
             {cars.slice(0, 30).map((c) => (
               <li key={c.vehicle_id}>
                 <button type="button" className={c.vehicle_id === car.vehicle_id ? "on" : ""} onClick={() => setVid(c.vehicle_id)}>
-                  <b>{c.title}</b>
-                  <small>{c.store} · {c.vehicle_id} · Grade {c.condition_grade}</small>
-                  <span><em>{c.days_on_lot} d</em> sat · +{Math.round(c.forecast)} d rem (P{c.risk_percentile} risk)</span>
+                  <div className="carlist-row">
+                    <b>{c.title}</b>
+                    <em>+{Math.round(c.forecast)} d rem</em>
+                  </div>
+                  <small>{c.store} · {c.vehicle_id} · {c.days_on_lot} d sat · P{c.risk_percentile}</small>
                   <i>Top lever: {c.levers[0]?.lever}</i>
                 </button>
               </li>
             ))}
+            {cars.length === 0 && <li className="hint" style={{ padding: 12 }}>No vehicles match filter.</li>}
           </ul>
         </div>
 
@@ -111,24 +138,25 @@ export default function Cars({ data, model, predict, done, markDone }) {
             <div className="panel-h">
               <div>
                 <span className="proof-pill estimate">Top {Math.max(1, 100 - car.risk_percentile)}% slow-mover risk</span>
-                <h2 style={{ marginTop: 6 }}>{car.store} · {car.vehicle_id} · {car.title}</h2>
+                <h2 style={{ marginTop: 6, fontSize: 17 }}>{car.store} · {car.vehicle_id} · {car.title}</h2>
               </div>
-              <span style={{ fontWeight: 800, fontSize: 18, color: "#2F3F94" }}>
-                Listed ₹{car.list_price_lakh.toFixed(2)} L (market ₹{car.market_price_lakh.toFixed(2)} L)
-              </span>
+              <div style={{ textAlign: "right" }}>
+                <b style={{ fontSize: 15, color: "#0F172A" }}>Listed ₹{car.list_price_lakh.toFixed(2)} L</b>
+                <div><small>Market ₹{car.market_price_lakh.toFixed(2)} L · Grade {car.condition_grade}</small></div>
+              </div>
             </div>
-            <p className="prose" style={{ margin: 0 }}>
-              Already sat <b>{car.days_on_lot} days</b>. Expected <b>{Math.round(remNow)} more days</b> (calibrated 50% PI: {Math.round(resNow.p25)}–{Math.round(resNow.p75)} d; covers {d.model.interval_coverage_50_pct}% OOT) vs <b>{Math.round(car.best_practice_forecast)} remaining</b> at best practice.
+            <p className="prose">
+              Already sat <b>{car.days_on_lot} days</b>. Expected <b>{Math.round(remNow)} more days</b> (calibrated 50% PI: {Math.round(resNow.p25)}–{Math.round(resNow.p75)} d) vs <b>{Math.round(car.best_practice_forecast)} remaining</b> at best practice.
             </p>
 
             <div className="timeline" aria-label="Elapsed plus remaining forecast">
               <div className="tl-track">
-                <span className="tl-on" style={{ width: `${(car.days_on_lot / maxDays) * 100}%` }} />
-                <span className="tl-mark fc" style={{ left: `${((car.days_on_lot + remNow) / maxDays) * 100}%` }}>
-                  <em>Today exp · +{Math.round(remNow)} d</em>
+                <span className="tl-on" style={{ width: `${Math.min(100, (car.days_on_lot / maxDays) * 100)}%` }} />
+                <span className="tl-mark fc" style={{ left: `${Math.min(96, ((car.days_on_lot + remNow) / maxDays) * 100)}%` }}>
+                  <em>Today · +{Math.round(remNow)} d</em>
                 </span>
                 {Math.abs(remAfter - remNow) >= 1 && (
-                  <span className="tl-mark wi" style={{ left: `${((car.days_on_lot + remAfter) / maxDays) * 100}%` }}>
+                  <span className="tl-mark wi" style={{ left: `${Math.min(96, ((car.days_on_lot + remAfter) / maxDays) * 100)}%` }}>
                     <em>With fixes · +{Math.round(remAfter)} d</em>
                   </span>
                 )}
@@ -156,7 +184,7 @@ export default function Cars({ data, model, predict, done, markDone }) {
             </details>
           </div>
 
-          <div className="panel accent">
+          <div className="panel">
             <div className="panel-h">
               <h2>Monotone What-If Simulator</h2>
               <div className="row-btns">
@@ -211,8 +239,8 @@ export default function Cars({ data, model, predict, done, markDone }) {
                 <b>{inr(rupees)}</b>
                 <span>holding cost saved at {inr(car.holding_cost_per_day)}/day</span>
               </div>
-              <button type="button" className={isDone ? "btn lg dark-done" : "btn lg teal"} onClick={() => markDone(id, "listing_fix_sent")}>
-                {isDone ? "Sent ✓ · undo" : "Send fix to used-car manager"}
+              <button type="button" className={isDone ? "btn sm dark-done" : "btn sm teal"} onClick={() => markDone(id, "listing_fix_sent")}>
+                {isDone ? "Sent ✓ · Undo" : "Send fix to manager"}
               </button>
             </div>
           </div>
@@ -222,7 +250,7 @@ export default function Cars({ data, model, predict, done, markDone }) {
       <section className="band">
         <div className="panel">
           <h2>Size-normalized overdue exposure per car on lot by store</h2>
-          <p className="note-box" style={{ marginBottom: 10 }}>{d.lot_summary.monthly_flow_formula}</p>
+          <p className="note-box">{d.lot_summary.monthly_flow_formula}</p>
           {sv.map((s, idx) => (
             <Bar
               key={s.store_id}
