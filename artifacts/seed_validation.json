@@ -1,0 +1,53 @@
+{
+  "n_seeds": 20,
+  "seeds": [
+    20261201,
+    20261220
+  ],
+  "duration_seconds": 245.6,
+  "detection_rates_pct": {
+    "store4_response_sla_flagged": 85.0,
+    "store4_close_rate_alone_flagged": 15.0,
+    "store9_promise_flagged": 10.0,
+    "store12_csi_insufficient_or_protected": 100.0,
+    "store10_top_ageing_per_car": 30.0,
+    "store10_top_overdue_share": 50.0,
+    "fa_03_1_conduct_flagged": 100.0,
+    "fa_08_2_hidden_conduct_flagged": 100.0,
+    "fa_01_2_not_misbranded_pusher": 100.0,
+    "fa_03_2_mix_cleared": 100.0,
+    "uplift_top30_beats_blanket": 60.0
+  },
+  "avg_unplanted_benchmark_flags_per_seed": 0.95,
+  "avg_unplanted_fni_flags_per_seed": 0.0,
+  "mean_churn_auc": 0.71,
+  "mean_dts_c_index": 0.682,
+  "power_curve_store9_size": [
+    {
+      "gap_pct_pts": 5,
+      "detection_bh_q05_pct": 0.0,
+      "detection_fdr_or_persist_pct": 0.2
+    },
+    {
+      "gap_pct_pts": 10,
+      "detection_bh_q05_pct": 1.2,
+      "detection_fdr_or_persist_pct": 2.2
+    },
+    {
+      "gap_pct_pts": 20,
+      "detection_bh_q05_pct": 30.5,
+      "detection_fdr_or_persist_pct": 48.5
+    },
+    {
+      "gap_pct_pts": 30,
+      "detection_bh_q05_pct": 80.5,
+      "detection_fdr_or_persist_pct": 95.0
+    }
+  ],
+  "null_dataset": {
+    "seed": 999999,
+    "benchmark_false_flags": 0,
+    "fni_conduct_false_flags": 0,
+    "expected_unadjusted_chance_flags": 5.4
+  }
+}

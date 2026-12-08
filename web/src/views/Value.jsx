@@ -1,55 +1,105 @@
 import React from "react";
-import { Bar } from "../charts.jsx";
 import { inr } from "../util.js";
 
-export default function Value({ data }) {
+function tierClass(tier) {
+  if (tier === "Proven (holdout)" || tier === "Lift: Proven · ₹: Estimate") return "proven";
+  if (tier === "Exposure") return "exposure";
+  return "estimate";
+}
+
+export default function Value({ data, go }) {
   const v = data.value;
-  const max = Math.max(...v.map((x) => x.per_month));
   const a = data.meta.assumptions;
+  const hc = a.holding_cost_components || {};
   const checks = data.meta.checks || {};
+  const unitHoldoutEligible = (data.actions || []).filter((c) => c.holdout_eligible);
+  const excludedHoldout = (data.actions || []).filter((c) => !c.holdout_eligible);
+
   return (
     <>
       <section className="band head">
-        <h1>No magic ROI. Each module owns one line of group gross profit and proves its lift against a holdout, on the dealer's own numbers.</h1>
-        <p className="lede">Value = (result with ARC Pulse − result without) × volume × gross per unit, checked every month. Only the churn module is holdout-proven so far; the rest say how they will be.</p>
-      </section>
-      <section className="band split">
-        <div className="panel">
-          <h2>Rupees by module: a month, except used cars (today's lot)</h2>
-          {v.map((x) => (
-            <div key={x.module} className="vrow">
-              <Bar label={x.module} sub={x.line} value={x.per_month} max={max} fmt={inr} tone={x.proof === "Holdout-proven" ? "good" : x.proof.startsWith("Exposure") ? "bad" : "acc"} />
-              <p><span className={`badge ${x.proof === "Holdout-proven" ? "ok" : ""}`}>{x.proof}</span>{x.how}</p>
-            </div>
-          ))}
+        <div className="page-pills">
+          <span className="page-pill">Value</span>
+          <span className="page-subpill">{data.meta.group}</span>
         </div>
+        <h1>
+          Evaluated on Dataset C: no blended grand totals.{" "}
+          <span className="hl-italic">Lift is separated from uncertain rupees, flows from lot stock, and risk exposure from profit.</span>
+        </h1>
+        <p className="lede">
+          Every line below shows its exact unit and evidence grade. Blanket vs targeted comparison sits transparently on the Churn row.
+        </p>
+      </section>
+
+      <section className="band split">
+        <div className="panel accent">
+          <h2>Evaluated on Dataset C: Value &amp; Proof Ledger (No Blended Total)</h2>
+          <div style={{ display: "grid", gap: 14 }}>
+            {v.map((x) => {
+              const displayAmt = x.unit_kind === "one_time_lot" ? x.one_time_lot : x.per_month;
+              return (
+                <div key={x.module} className="vrow">
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "baseline", flexWrap: "wrap" }}>
+                    <div>
+                      <b style={{ fontSize: 17, color: "#00574F" }}>{x.module}</b>
+                      <div style={{ fontSize: 13, color: "#4C6864", fontWeight: 600 }}>{x.line}</div>
+                    </div>
+                    <div style={{ textAlign: "right" }}>
+                      <div style={{ fontSize: 22, fontWeight: 800, color: "#1E3B38", fontVariantNumeric: "tabular-nums" }}>
+                        {inr(displayAmt)} <small style={{ fontSize: 13, fontWeight: 600 }}>{x.unit_label}</small>
+                      </div>
+                      {x.ci_low !== null && x.ci_low !== undefined && (
+                        <div style={{ fontSize: 12, color: "#4C6864", fontVariantNumeric: "tabular-nums" }}>
+                          95% bootstrap CI: {inr(x.ci_low)} to {inr(x.ci_high)} / mo (blanket offer: {inr(x.blanket_per_month)}/mo)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <p style={{ marginTop: 8 }}>
+                    <span className={`proof-pill ${tierClass(x.proof_tier)}`}>{x.proof_tier}</span>{" "}
+                    {x.how}
+                  </p>
+                  {x.footnote && (
+                    <p className="note" style={{ marginTop: 4 }}>{x.footnote}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="col">
           <div className="panel">
-            <h2>Planted problems, found</h2>
-            <p className="lede sm">The synthetic data hides known problems so the models can be graded. This run:</p>
+            <h2>Dataset C Scenario Checks (Single Seed · See Trust for 20-Seed Rates)</h2>
+            <p className="lede sm">Single-seed diagnostic behavior vs cross-seed robustness:</p>
             <ul className="checks">
-              {Object.entries(checks).map(([k, ok]) => <li key={k} className={ok ? "ok" : "bad"}><b>{ok ? "✓" : "✗"}</b>{k}</li>)}
+              {Object.entries(checks).map(([k, ok]) => (
+                <li key={k} className={ok ? "ok" : "bad"}>
+                  <b>{ok ? "✓" : "✗"}</b>
+                  <span>{k}</span>
+                </li>
+              ))}
             </ul>
+            <button type="button" className="link" style={{ marginTop: 10 }} onClick={() => go("trust")}>
+              View honest 20-seed rates, power curve &amp; null dataset →
+            </button>
           </div>
+
           <div className="panel">
-            <h2>Assumptions behind every ₹</h2>
-            <p className="kv"><span>Service gross margin</span><b>{Math.round(a.service_gross_margin * 100)}%</b><span>of a repair order</span></p>
-            <p className="kv"><span>Kept customer</span><b>{a.visits_per_year} visits × {a.retained_years} yrs</b><span>of service</span></p>
-            <p className="kv"><span>Holding cost</span><b>{(a.holding_cost_pct_per_day * 100).toFixed(2)}%</b><span>of list price a day</span></p>
-            <p className="kv"><span>Good listing</span><b>{a.best_practice.photo_count} photos</b><span>interior shots, {a.best_practice.listing_completeness_pct}% complete, at market</span></p>
-            <p className="note">Edit them in pipeline/common.py; tonight's batch reprices every card.</p>
+            <h2>Assumptions &amp; Holdout Governance</h2>
+            <p className="kv"><span>Service gross margin</span><b>{Math.round(a.service_gross_margin * 100)}%</b><span>of repair order amount</span></p>
+            <p className="kv"><span>Voucher redemption cost</span><b>{inr(data.churn.value.voucher_cost_per_redemption)}</b><span>15% labour + check overhead (subtracted)</span></p>
+            <p className="kv">
+              <span>Holding cost / day</span>
+              <b>{(a.holding_cost_pct_per_day * 100).toFixed(2)}%</b>
+              <span>{hc.floor_plan_annual_pct}% floor-plan + {hc.depreciation_annual_pct}% depr. p.a. + yard care</span>
+            </p>
+            <p className="kv">
+              <span>20% Holdout Scope (Issue 6)</span>
+              <b>{unitHoldoutEligible.length} high-N unit modules</b>
+              <span>Customer &amp; car modules only; {excludedHoldout.length} compliance &amp; 12-store cards strictly never held out</span>
+            </p>
           </div>
-        </div>
-      </section>
-      <section className="band">
-        <div className="panel">
-          <h2>From one showroom to the whole group</h2>
-          <ol className="steps">
-            <li><b>Now</b><span>Synthetic ARC-shaped data: 12 stores, 5,000 customers, 12 months, problems planted on purpose.</span></li>
-            <li><b>Pilot</b><span>One dealer, read-only APC Open APIs, a holdout per module, monthly value report.</span></li>
-            <li><b>Group</b><span>Same models, more rows. Each new store adds data, not new models.</span></li>
-            <li><b>100+ rooftops</b><span>One nightly batch, peer cohorts by brand, size and tier; feedback retrains.</span></li>
-          </ol>
         </div>
       </section>
     </>

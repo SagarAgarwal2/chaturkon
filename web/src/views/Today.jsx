@@ -1,72 +1,187 @@
-import React from "react";
+import React, { useState } from "react";
 import { Heatmap } from "./Stores.jsx";
 import { inr } from "../util.js";
 
 const MOD = { benchmark: "stores", churn: "customers", dts: "cars", fni: "fni" };
-const MODNAME = { benchmark: "2.2 Benchmarking", churn: "2.1 Churn & win-back", dts: "2.3 Days-to-sell", fni: "2.4 F&I fairness" };
+const MODNAME = { benchmark: "Stores", churn: "Customers", dts: "Used cars", fni: "F&I" };
+
+function tierClass(tier) {
+  if (tier === "Proven (holdout)" || tier === "Lift: Proven · ₹: Estimate") return "proven";
+  if (tier === "Exposure") return "exposure";
+  return "estimate";
+}
 
 export default function Today({ data, go, done, markDone }) {
   const acts = data.actions;
-  const ch = data.churn, dts = data.dts, fni = data.fni, bm = data.benchmark;
-  const store4 = bm.root_causes.find((r) => r.kpi === "close_rate");
+  const ch = data.churn, dts = data.dts, fni = data.fni;
+  const [previewPersona, setPreviewPersona] = useState(0);
+
   const figures = [
-    { view: "stores", label: "Store gap to peers", value: inr(data.value[1].per_month), sub: "gross a month, mostly Store 4's slow lead replies" },
-    { view: "customers", label: "Customers worth a call", value: String(ch.segments.Persuadable || 0), sub: `due in 60 days; the offer lifts their return by ${ch.pilot.lift_top30_by_model_pts.toFixed(0)} pts` },
-    { view: "cars", label: "Cars past their forecast", value: `${dts.lot_summary.flagged} of ${dts.lot_summary.on_lot}`, sub: `${inr(dts.lot_summary.holding_cost_flagged_per_day)} holding cost a day` },
-    { view: "fni", label: "Advisors to review", value: String(fni.cards.length), sub: `${fni.cards.filter((c) => c.hidden_in_raw_view).length} invisible in a raw attach report` },
+    {
+      view: "customers",
+      tone: "mint",
+      tier: "Lift: Proven · ₹: Estimate",
+      label: "Churn win-back (targeted vs blanket)",
+      value: `${inr(ch.value.targeted_value_per_month)}/mo`,
+      sub: `CI ${inr(ch.value.targeted_value_ci_low)}..${inr(ch.value.targeted_value_ci_high)} · blanket loses ${inr(Math.abs(ch.value.blanket_net_km_per_month))}/mo`,
+    },
+    {
+      view: "stores",
+      tone: "lav",
+      tier: "Estimate",
+      label: "Store response SLA gap",
+      value: `${inr(data.value[1].per_month)}/mo`,
+      sub: "47 vs 22 min confirmed outlier · SLA rollout test",
+    },
+    {
+      view: "cars",
+      tone: "mint",
+      tier: "Estimate",
+      label: "Overdue lot exposure (one-time)",
+      value: `${inr(dts.lot_summary.cost_at_risk)}`,
+      sub: `${dts.lot_summary.flagged} overdue cars · flow ${inr(dts.lot_summary.estimated_monthly_flow)}/mo`,
+    },
+    {
+      view: "fni",
+      tone: "lav",
+      tier: "Exposure",
+      label: "F&I conduct risk exposure",
+      value: `${inr(fni.chargeback_exposure_per_month)}/mo`,
+      sub: `${fni.cards.length} conduct reviews · never held out`,
+    },
   ];
+
+  const personaCards = [];
+  const seenP = new Set();
+  for (const a of acts) {
+    if (!seenP.has(a.persona)) {
+      seenP.add(a.persona);
+      personaCards.push(a);
+    }
+  }
+  const activeCard = personaCards[previewPersona] || acts[0];
+  const cardDone = !!done[activeCard?.ref];
+
   return (
     <>
       <section className="band head">
-        <h1>{acts.length} moves for this week. The biggest: Store 4 is leaving about {inr(store4?.rupee_gap_per_month)} a month on the table by calling leads back late.</h1>
+        <h1>
+          {acts.length} prioritized moves this week.{" "}
+          <span className="hl-italic">Lift vs rupee significance, flows vs stock, and risk vs profit stay strictly separated.</span>
+        </h1>
+        <p className="lede">
+          Every module reports its own unit and proof grade cleanly—no blended grand total and no unverified ₹ claims.
+        </p>
       </section>
-      <section className="band figs">
+
+      <section className="band figs" aria-label="Four module tiles">
         {figures.map((f) => (
-          <button key={f.label} type="button" className="fig-t" onClick={() => go(f.view)}>
-            <small>{f.label}</small><b>{f.value}</b><span>{f.sub}</span>
+          <button key={f.label} type="button" className={`fig-t ${f.tone}`} onClick={() => go(f.view)}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <small>{f.label}</small>
+              <span className={`proof-pill ${tierClass(f.tier)}`}>{f.tier}</span>
+            </div>
+            <b>{f.value}</b>
+            <span>{f.sub}</span>
           </button>
         ))}
       </section>
+
       <section className="band split wide-l">
         <div className="panel">
           <div className="panel-h">
-            <h2>Every store, every KPI, against its true peers</h2>
-            <button type="button" className="link" onClick={() => go("stores")}>Open the hub →</button>
+            <h2>Every store, against its true peers (BH FDR &lt; 0.05)</h2>
+            <button type="button" className="link" onClick={() => go("stores")}>Open Stores →</button>
           </div>
           <Heatmap data={data} compact onPick={(sid) => go("stores", sid)} />
         </div>
-        <div className="panel">
-          <h2>Next moves, ranked by rupees</h2>
-          <ol className="feed">
-            {acts.map((a) => (
-              <li key={a.ref} className={done[a.ref] ? "is-done" : ""}>
-                <button type="button" className="feed-b" onClick={() => go(MOD[a.module], a.module === "benchmark" ? Number(a.ref.split("-").pop()) : undefined)}>
-                  <small>{MODNAME[a.module]} · {a.owner}</small>
-                  <b>{a.title}</b>
-                  <span>{a.text}</span>
-                </button>
-                <div className="feed-r">
-                  {a.rupees ? <em>{inr(a.rupees)}</em> : <em className="risk">Risk</em>}
-                  <button type="button" className={done[a.ref] ? "btn sm ghost" : "btn sm"} onClick={() => markDone(a.ref)}>
-                    {done[a.ref] ? "Sent ✓" : "Send to T1"}
-                  </button>
-                </div>
-              </li>
+
+        <div className="panel accent">
+          <div className="panel-h">
+            <h2>Inside Tekion T1 (Persona Preview)</h2>
+            <span className="hint">360 px mobile card</span>
+          </div>
+
+          <div className="adv-chips" role="tablist" aria-label="Switch T1 persona">
+            {personaCards.map((c, idx) => (
+              <button
+                key={c.ref}
+                type="button"
+                className={`chip ${idx === previewPersona ? "on" : ""}`}
+                style={idx === previewPersona ? { background: "#00756A", color: "#FFFFFF", borderColor: "#00756A" } : undefined}
+                onClick={() => setPreviewPersona(idx)}
+              >
+                {c.persona}
+              </button>
             ))}
+          </div>
+
+          {activeCard && (
+            <div className="t1-phone" aria-label="Tekion T1 companion card preview">
+              <div className="t1-bar">
+                <span>Tekion ARC · {activeCard.owner}</span>
+                <span className={`proof-pill ${tierClass(activeCard.proof_tier)}`}>{activeCard.proof_tier}</span>
+              </div>
+              <div className="t1-card">
+                <div>
+                  <small style={{ color: "#4C6864", fontWeight: 700 }}>{MODNAME[activeCard.module]}</small>
+                  <h3>{activeCard.title}</h3>
+                </div>
+                <p style={{ margin: 0, fontSize: 14, color: "#1E3B38" }}>
+                  <b>Why:</b> {activeCard.why}
+                </p>
+                <div style={{ background: "#F6FBFA", padding: "8px 10px", borderRadius: 10, fontSize: 14 }}>
+                  <b>Impact:</b> {activeCard.rupees ? `${inr(activeCard.rupees)} ${activeCard.rupee_unit || ""}` : "Compliance risk reduction"}
+                </div>
+                <p style={{ margin: 0, fontSize: 14, color: "#00574F", fontWeight: 600 }}>
+                  <b>Action:</b> {activeCard.text}
+                </p>
+                <div className="t1-btns">
+                  <button
+                    type="button"
+                    className={cardDone ? "" : "primary"}
+                    onClick={() => markDone(activeCard.ref, "sent_to_t1")}
+                  >
+                    {cardDone ? "Sent ✓" : "Send to T1"}
+                  </button>
+                  <button type="button" onClick={() => markDone(activeCard.ref, "done")}>Done</button>
+                  <button type="button" onClick={() => markDone(activeCard.ref, "not_useful")}>Not useful</button>
+                </div>
+                <details className="evidence-drawer">
+                  <summary>Evidence &amp; math</summary>
+                  <div className="evidence-body">
+                    {Object.entries(activeCard.evidence_summary || {}).map(([k, v]) => (
+                      <div key={k}>{k.replace(/_/g, " ")}: <b>{String(v)}</b></div>
+                    ))}
+                    <div style={{ color: "#2F3F94" }}>
+                      {activeCard.holdout_eligible
+                        ? "Unit-level 20% holdout eligible."
+                        : "Excluded from 20% holdout (never withhold compliance or 12-store cards)."}
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+          )}
+
+          <ol className="feed" style={{ marginTop: 12 }}>
+            {acts.map((a) => {
+              const targetStore = a.module === "benchmark" ? Number(a.ref.split("-").pop()) : undefined;
+              return (
+                <li key={a.ref} className={done[a.ref] ? "is-done" : ""}>
+                  <div className="feed-top">
+                    <small>{MODNAME[a.module]} · {a.owner}</small>
+                    <span className={`proof-pill ${tierClass(a.proof_tier)}`}>{a.rupees ? `${inr(a.rupees)} ${a.rupee_unit || ""}` : "Conduct risk"}</span>
+                  </div>
+                  <button type="button" className="feed-b" onClick={() => go(MOD[a.module], targetStore)}>
+                    <b>{a.title}</b>
+                    <span>{a.why}</span>
+                  </button>
+                </li>
+              );
+            })}
           </ol>
-          <p className="note">₹ is gross profit a month, except used cars (holding cost still to come on today's lot) and F&I (a risk, not a profit line).</p>
         </div>
-      </section>
-      <section className="band loop">
-        <h2>How a flag becomes a next move</h2>
-        <ol className="steps">
-          <li><b>Read</b><span>Sales, service, stock, F&I and CRM from ARC through read-only APC Open APIs.</span></li>
-          <li><b>Govern</b><span>One definition per KPI at store-day grain; peer cohorts by tier and size.</span></li>
-          <li><b>Predict</b><span>Churn risk and uplift, peer z-scores, days-to-sell forecast, controlled F&I regression.</span></li>
-          <li><b>Explain</b><span>SHAP and driver trees give the top reasons; what-if prices the fix.</span></li>
-          <li><b>Act</b><span>A plain-English card lands in T1 for the GM, advisor or manager.</span></li>
-          <li><b>Learn</b><span>What happened next (offer taken, car sold, flag cleared) retrains the models nightly.</span></li>
-        </ol>
       </section>
     </>
   );

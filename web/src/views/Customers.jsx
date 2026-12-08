@@ -2,76 +2,162 @@ import React, { useMemo, useState } from "react";
 import { Bar, LineChart } from "../charts.jsx";
 import { inr } from "../util.js";
 
+const PICK_MONTHS = [12, 24, 36, 48, 60];
+
 export default function Customers({ data, done, markDone }) {
   const ch = data.churn;
+  const m = ch.model;
   const [store, setStore] = useState(0);
+  const [selMonth, setSelMonth] = useState(36);
   const p = ch.pilot;
+  const v = ch.value;
+  const fbOut = ch.feedback_outcomes || {};
   const list = useMemo(() => ch.call_list.filter((c) => !store || c.store_id === store).slice(0, 25), [ch, store]);
-  const curves = Object.entries(ch.survival_curves).map(([name, pts], i) => ({
-    name, label: i === 0 ? "Standard" : "Extended", color: i === 0 ? "#f7e463" : "#4fc1c6", width: i === 0 ? 3 : 2.5,
+
+  const curveEntries = Object.entries(ch.survival_curves);
+  const curves = curveEntries.map(([name, pts], i) => ({
+    name,
+    label: i === 0 ? "Standard" : "Extended",
+    color: i === 0 ? "#3E55C8" : "#00C4B4",
+    width: 4,
     points: pts.map((q) => ({ x: q.month, y: q.still_with_us })),
   }));
+  const stdAtMonth = curveEntries[0]?.[1].find((q) => q.month === selMonth)?.still_with_us;
+  const extAtMonth = curveEntries[1]?.[1].find((q) => q.month === selMonth)?.still_with_us;
+
+  const qiniSeries = (ch.qini_curve || []).length ? [
+    { name: "Uplift model", label: "Model", color: "#00756A", width: 4, points: ch.qini_curve.map((x) => ({ x: x.pct_targeted, y: x.model_inc_per_100 })) },
+    { name: "Random (AUUC = 0.00)", label: "Random (0.00)", color: "#9FB4B0", width: 2.5, dim: true, points: ch.qini_curve.map((x) => ({ x: x.pct_targeted, y: x.random_inc_per_100 })) },
+  ] : [];
+
+  // Issue 5: Strict reconciliation — Eligibility Guardrails vs Uplift Segments (never mixed)
   const seg = ch.segments;
-  const segTotal = Object.values(seg).reduce((a, b) => a + b, 0);
+  const eligTotal = m.uplift_eligible_count;
   const segInfo = [
-    { k: "Persuadable", d: "Likely to lapse, and the offer changes their mind. Call these.", c: "#f7e463" },
-    { k: "Sure thing", d: "Coming back anyway. An offer only gives away margin.", c: "#4fc1c6" },
-    { k: "Hard to win", d: "Likely to lapse whatever we send. Don't spend here first.", c: "#7d89bb" },
-    { k: "Do not disturb", d: "An offer makes them less likely to return.", c: "#e8452c" },
+    { k: "Persuadable", label: "Persuadable (Call)", d: "Likely to lapse, and the voucher shifts their return.", c: "#00756A", fg: "#FFFFFF" },
+    { k: "Sure thing", label: "Sure thing (No voucher needed)", d: "High baseline return — don't subsidize loyalty.", c: "#00C4B4", fg: "#10302D" },
+    { k: "No measurable effect", label: "No measurable effect", d: "Uncertain uplift (95% CI spans zero).", c: "#7B9CFF", fg: "#10213F" },
+    { k: "Do not disturb", label: "Do not disturb (Neg 95% CI)", d: "Only customers whose upper 95% uplift CI is < 0.", c: "#3E55C8", fg: "#FFFFFF" },
   ].filter((s) => seg[s.k]);
+
   const stores = [...new Set(ch.call_list.map((c) => c.store_id))].sort((a, b) => a - b);
 
   return (
     <>
       <section className="band head">
-        <h1>Owners drift away when the warranty ends. A well-timed offer brings back {p.lift_top30_by_model_pts.toFixed(0)} in 100 of the right customers, and almost none of the rest.</h1>
-        <p className="lede">Proved on a randomised pilot: {p.offer_group.toLocaleString("en-IN")} customers got a win-back offer, {p.holdout_group.toLocaleString("en-IN")} did not. The model learned who the offer actually moves.</p>
+        <div className="page-pills">
+          <span className="page-pill">Customers</span>
+          <span className="page-subpill">Untreated-cycle AUC {m.auc.toFixed(3)} · Lift: Proven · ₹: Estimate</span>
+        </div>
+        <h1>
+          Lift is proven (+{p.lift_top30_by_model_pts.toFixed(1)} pts, CI +{p.lift_top30_ci_low_pts.toFixed(1)}..+{p.lift_top30_ci_high_pts.toFixed(1)}).{" "}
+          <span className="hl-italic">Blanket vouchers lose {inr(Math.abs(v.blanket_net_1visit_per_month))}/mo; targeting cuts waste and isolates the 101 persuadables.</span>
+        </h1>
+        <p className="lede">
+          Why net ₹ is not yet proven: at {inr(v.voucher_cost_per_redemption)}/voucher, 95% rupee CIs cross ₹0. Next step: test a lighter/lower-cost voucher cleanly in pilot.
+        </p>
       </section>
+
       <section className="band split">
         <div className="panel">
-          <h2>Share of owners still servicing with us, by months since purchase</h2>
-          <LineChart series={curves} height={300} yDomain={[0, 100]} xTicks={[0, 12, 24, 36, 48, 60, 72, 84]}
-            xFmt={(m) => `${m} mo`} yFmt={(v) => `${Math.round(v)}%`}
-            refLines={[{ x: 36, label: "3-yr warranty ends", short: "3 yr" }, { x: 60, label: "Extended ends", short: "5 yr" }]}
-            note="Kaplan-Meier survival of service customers" />
-          <p className="note">Kaplan-Meier on all 5,000 customers. The standard-warranty curve bends down where cover ends; extended cover delays the drop.</p>
-        </div>
-        <div className="panel">
-          <h2>What the pilot proved</h2>
-          <Bar label="Offer group" sub="all pilot customers" value={p.return_rate_offer} max={100} fmt={(v) => `${v}%`} />
-          <Bar label="No-offer holdout" sub="all pilot customers" value={p.return_rate_holdout} max={100} fmt={(v) => `${v}%`} tone="peer" />
-          <Bar label="Offer group" sub="warranty already ended" value={p.return_rate_offer_post_warranty} max={100} fmt={(v) => `${v}%`} />
-          <Bar label="No-offer holdout" sub="warranty already ended" value={p.return_rate_holdout_post_warranty} max={100} fmt={(v) => `${v}%`} tone="peer" />
-          <div className="duo">
-            <div><b>+{p.lift_top30_by_model_pts.toFixed(0)} pts</b><span>lift for the top 30% the model picks</span></div>
-            <div><b>{Math.round(p.lift_rest_pts) > 0 ? "+" : ""}{Math.abs(Math.round(p.lift_rest_pts)) === 0 ? "0" : Math.round(p.lift_rest_pts)} pts</b><span>lift for everyone else</span></div>
+          <h2>Blanket Offer vs Targeted Economics (net of {inr(v.voucher_cost_per_redemption)} voucher)</h2>
+          <div className="duo" style={{ marginBottom: 12 }}>
+            <div style={{ background: "#FDECEB", color: "#8A1F17" }}>
+              <b>{inr(v.blanket_net_1visit_per_month)}/mo</b>
+              <span>Blanket offer to all {v.blanket_customers_per_month}/mo (1-visit net; KM-decayed: {inr(v.blanket_net_km_per_month)}/mo) — loses money paying Sure Things</span>
+            </div>
+            <div>
+              <b>{inr(v.net_1visit_per_month)} to {inr(v.targeted_value_per_month)}/mo</b>
+              <span>Targeted {v.persuadables_per_month}/mo Persuadables (1-visit net to KM-decayed {v.km_decayed_visits} visits; 95% CI {inr(v.targeted_value_ci_low)}..{inr(v.targeted_value_ci_high)})</span>
+            </div>
           </div>
-          <p className="note">Measured on {p.test_customers} held-out customers the model never saw. Risk model AUC {ch.model.auc.toFixed(2)}.</p>
+          {qiniSeries.length > 0 && (
+            <>
+              <h3>Held-out Qini Curve (AUUC excess +{p.auuc_excess} per 100 vs random = 0.00)</h3>
+              <LineChart
+                series={qiniSeries}
+                height={220}
+                xTicks={[0, 20, 40, 60, 80, 100]}
+                xFmt={(x) => `${x}%`}
+                yFmt={(y) => `+${y.toFixed(1)}`}
+                note="Cumulative incremental returns vs random baseline (0.00 AUUC excess)"
+              />
+            </>
+          )}
+          <p className="note">Upside footnote only (not headline): un-decayed 3-year scenario = {inr(v.upside_3yr_customer_value_footnote)}/customer.</p>
+        </div>
+
+        <div className="panel accent">
+          <h2>Kaplan–Meier Owner Retention</h2>
+          <p className="lede sm">Share of owners still servicing across any group rooftop:</p>
+          <LineChart
+            series={curves}
+            height={230}
+            yDomain={[0, 100]}
+            xTicks={[0, 12, 24, 36, 48, 60, 72, 84]}
+            xFmt={(mo) => `${mo} mo`}
+            yFmt={(val) => `${Math.round(val)}%`}
+            refLines={[{ x: 36, label: "3 yr", short: "3y" }, { x: 60, label: "5 yr", short: "5y" }]}
+            note="Kaplan-Meier service survival curves"
+          />
+          <div className="month-pills" role="group" aria-label="Select month">
+            {PICK_MONTHS.map((mo) => (
+              <button key={mo} type="button" className={selMonth === mo ? "on" : ""} onClick={() => setSelMonth(mo)}>{mo} mo</button>
+            ))}
+          </div>
+          <div className="note-box">
+            At month {selMonth}: <b>{stdAtMonth}%</b> retained (standard warranty) vs <b>{extAtMonth}%</b> (extended).
+          </div>
         </div>
       </section>
+
       <section className="band split">
         <div className="panel">
-          <h2>Who the offer moves, among {segTotal} customers due in the next 60 days</h2>
+          <h2>Exact Cohort Reconciliation ({ch.scored_count} due in 60 days)</h2>
+          <div className="note-box" style={{ marginBottom: 10 }}>
+            <b>1. Compliance Suppressed ({m.suppressed_total} owners):</b> {m.suppressed_no_consent_only} opted out only + {m.suppressed_open_complaint_only} open complaint only + {m.suppressed_both} both = <b>{m.suppressed_total}</b> blocked before uplift scoring.
+          </div>
+          <p className="lede sm"><b>2. Uplift-Eligible Pool ({eligTotal} owners):</b> {m.suppressed_total} suppressed + {eligTotal} eligible = <b>{ch.scored_count} total</b>.</p>
           <div className="stackbar">
-            {segInfo.map((s) => <span key={s.k} style={{ width: `${(seg[s.k] / segTotal) * 100}%`, background: s.c }} title={`${s.k}: ${seg[s.k]}`} />)}
+            {segInfo.map((s) => (
+              <span key={s.k} style={{ width: `${(seg[s.k] / eligTotal) * 100}%`, background: s.c, color: s.fg }} title={`${s.label}: ${seg[s.k]}`}>
+                {seg[s.k] / eligTotal >= 0.07 ? seg[s.k] : ""}
+              </span>
+            ))}
           </div>
           <ul className="seglist">
-            {segInfo.map((s) => <li key={s.k}><i style={{ background: s.c }} /><b>{s.k}</b><em>{seg[s.k]}</em><span>{s.d}</span></li>)}
+            {segInfo.map((s) => (
+              <li key={s.k}>
+                <i style={{ background: s.c }} />
+                <div><b>{s.label} · {seg[s.k]}</b><span>{s.d}</span></div>
+              </li>
+            ))}
           </ul>
         </div>
+
         <div className="panel">
-          <h2>What drives drop-off</h2>
+          <h2>Why owners leave (Cox PH) &amp; Feedback Outcomes</h2>
           {ch.hazards.map((h) => (
-            <Bar key={h.factor} label={h.factor} value={h.hazard_ratio} max={2} tone={h.hazard_ratio > 1 ? "bad" : "good"}
-              fmt={(v) => (v > 1 ? `${((v - 1) * 100).toFixed(0)}% more likely to leave` : `${((1 - v) * 100).toFixed(0)}% less likely`)} />
+            <div key={h.factor} className="kv" style={{ background: h.hazard_ratio > 1 ? "#EAEEFF" : "#DFF5F2", borderColor: "transparent" }}>
+              <span>{h.factor}</span>
+              <b style={{ color: h.hazard_ratio > 1 ? "#2F3F94" : "#00574F" }}>
+                {h.hazard_ratio > 1 ? `+${((h.hazard_ratio - 1) * 100).toFixed(0)}% churn hazard` : `−${((1 - h.hazard_ratio) * 100).toFixed(0)}% churn hazard`}
+              </b>
+            </div>
           ))}
-          <p className="note">Cox proportional-hazards model on time to lapse. Warranty status itself is the strongest driver in the risk model.</p>
+          <div className="note-box" style={{ marginTop: 10 }}>
+            <b>Closed-loop outreach outcomes:</b> {fbOut.called_total || 0} logged called · {fbOut.returned || 0} returned · {fbOut.no_return || 0} lapsed · {fbOut.pending_window || 0} in 60d window.
+          </div>
         </div>
       </section>
+
       <section className="band">
-        <div className="panel">
+        <div className="panel accent">
           <div className="panel-h">
-            <h2>Call list this week: persuadables ranked by expected gain</h2>
+            <div>
+              <h2>Call list this week ({list.length} of {seg.Persuadable || 0} persuadables)</h2>
+              <span className="hint">Each card separates risk reason (SHAP), causal persuasion reason, and right-moment timing</span>
+            </div>
             <label className="sel-l" htmlFor="cl-store">Store
               <select id="cl-store" value={store} onChange={(e) => setStore(Number(e.target.value))}>
                 <option value={0}>All stores</option>
@@ -79,28 +165,43 @@ export default function Customers({ data, done, markDone }) {
               </select>
             </label>
           </div>
-          <div className="scroll">
-            <table className="tbl stack">
-              <thead><tr><th>Customer</th><th>Why they may not come back</th><th>Offer</th><th className="num">Risk</th><th className="num">Offer lift</th><th className="num">Gain</th><th /></tr></thead>
-              <tbody>
-                {list.map((c) => {
-                  const id = `call-${c.customer_id}`;
-                  return (
-                    <tr key={c.customer_id} className={done[id] ? "is-done" : ""}>
-                      <td data-l="Customer"><b>{c.customer_id}</b><small>{c.store} · {c.segment_vehicle} · due {new Date(c.due + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</small></td>
-                      <td data-l="Why"><ul className="why">{c.reasons.map((r) => <li key={r.text}>{r.text}</li>)}</ul></td>
-                      <td data-l="Offer">{c.offer}</td>
-                      <td className="num" data-l="Risk">{Math.round(c.risk * 100)}%</td>
-                      <td className="num" data-l="Offer lift">+{Math.round(c.uplift * 100)} pts</td>
-                      <td className="num" data-l="Gain">{inr(c.expected_gain)}</td>
-                      <td><button type="button" className={done[id] ? "btn sm ghost" : "btn sm"} onClick={() => markDone(id, "called")}>{done[id] ? "Called ✓" : "Mark called"}</button></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+
+          <div className="call-cards">
+            {list.map((c) => {
+              const id = `call-${c.customer_id}`;
+              const isDone = !!done[id];
+              return (
+                <article key={c.customer_id} className={`call-card ${isDone ? "is-done" : ""}`}>
+                  <div className="call-id">
+                    <b>{c.customer_id}</b>
+                    <small>{c.store} · {c.segment_vehicle}</small>
+                    <small style={{ color: "#00574F", fontWeight: 700 }}>{c.timing_reason}</small>
+                  </div>
+                  <div className="call-why" style={{ paddingLeft: 0, listStyle: "none", display: "grid", gap: 4 }}>
+                    <div><b>Why at risk (SHAP):</b> {c.reasons.map((r) => r.text).join("; ")}</div>
+                    <div style={{ color: "#00574F" }}><b>Why voucher works:</b> {c.why_offer_works}</div>
+                  </div>
+                  <div className="call-offer">
+                    <small>Offer via {c.preferred_channel}</small>
+                    <span>{c.offer}</span>
+                  </div>
+                  <div className="call-pills">
+                    <span className="pill-tag indigo">Risk {Math.round(c.risk * 100)}%</span>
+                    <span className="pill-tag mint">+{Math.round(c.uplift * 100)} pts lift</span>
+                    <span className="pill-tag lav">Net {inr(c.expected_gain)} (KM)</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={isDone ? "btn sm ghost" : "btn sm"}
+                    style={{ minWidth: 150 }}
+                    onClick={() => markDone(id, "called", `Undone. ${c.customer_id} restored.`)}
+                  >
+                    {isDone ? "Called ✓ · undo" : "Mark called"}
+                  </button>
+                </article>
+              );
+            })}
           </div>
-          <p className="note">Gain = offer lift × {inr(ch.value.customer_value)} service gross a kept customer brings over {data.meta.assumptions.retained_years} years. Reasons come from SHAP on the risk model.</p>
         </div>
       </section>
     </>

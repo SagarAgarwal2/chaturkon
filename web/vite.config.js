@@ -2,10 +2,15 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
-// Single-file build: JS + CSS are inlined into dist/index.html; the two data
-// files stay beside it and are fetched at runtime (FastAPI serves dist/ as-is).
+// Pure single-file frontend build; runtime JSON is served directly by FastAPI from artifacts/.
 export default defineConfig({
   base: "./",
   plugins: [react(), viteSingleFile()],
-  server: { proxy: { "/api": "http://localhost:8000" } },
+  server: {
+    proxy: {
+      "/api": "http://localhost:8000",
+      "/pulse.json": "http://localhost:8000",
+      "/dts_model.json": "http://localhost:8000",
+    },
+  },
 });

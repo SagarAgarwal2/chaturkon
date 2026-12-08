@@ -6,7 +6,7 @@
   "scripts": {
     "data": "node scripts/copy-data.mjs",
     "dev": "npm run data && vite",
-    "build": "npm run data && vite build",
+    "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {

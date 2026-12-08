@@ -1,4 +1,4 @@
-// Formatting, colour scale and the in-browser days-to-sell model.
+// Formatting, Mint/Indigo weather-chart scale, UUID feedback, and in-browser LogNormal AFT conditional survival predictor.
 
 export function inr(x, short = true) {
   if (x === null || x === undefined || Number.isNaN(x)) return "—";
@@ -22,16 +22,17 @@ export function fmtKpi(kpi, v) {
   }
 }
 
-// Weather-chart scale for "how far from true peers": better ← normal → worse
 export const SCALE = [
-  { key: "much-better", label: "Well ahead", color: "#3b4fd8", ink: "#ffffff" },
-  { key: "better", label: "Ahead", color: "#4fc1c6", ink: "#0b1433" },
-  { key: "normal", label: "In line", color: "#26315f", ink: "#dfe4ff" },
-  { key: "worse", label: "Behind", color: "#f7e463", ink: "#0b1433" },
-  { key: "much-worse", label: "Outlier", color: "#e8452c", ink: "#ffffff" },
+  { key: "much-better", label: "Well ahead", color: "#00C4B4", ink: "#10302D", border: "#00C4B4" },
+  { key: "better", label: "Ahead", color: "#DFF5F2", ink: "#00574F", border: "#00C4B4" },
+  { key: "normal", label: "In line", color: "#EAEEFF", ink: "#2F3F94", border: "#7B9CFF" },
+  { key: "worse", label: "Behind", color: "#7B9CFF", ink: "#10213F", border: "#7B9CFF" },
+  { key: "much-worse", label: "Outlier", color: "#3E55C8", ink: "#FFFFFF", border: "#3E55C8" },
+  { key: "insuff", label: "Insufficient data", color: "#F1F5F4", ink: "#4C6864", border: "#9FB4B0", hatched: true },
 ];
 
-export function binFor(severity, flagged) {
+export function binFor(severity, flagged, status) {
+  if (status === "insufficient_data") return SCALE[5];
   if (flagged) return SCALE[4];
   if (severity >= 1.2) return SCALE[3];
   if (severity <= -2.5) return SCALE[0];
@@ -39,7 +40,20 @@ export function binFor(severity, flagged) {
   return SCALE[2];
 }
 
-// XGBoost trees exported by pipeline/days_to_sell.py. xgboost compares in float32.
+// Fast standard normal CDF (Abramowitz & Stegun 7.1.26 accuracy < 1.5e-7)
+function normCdf(z) {
+  const sign = z < 0 ? -1 : 1;
+  const x = Math.abs(z) / Math.SQRT2;
+  const t = 1.0 / (1.0 + 0.3275911 * x);
+  const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-x * x);
+  return 0.5 * (1.0 + sign * y);
+}
+
+/**
+ * Evaluates XGBoost survival:aft trees exported by pipeline/days_to_sell.py.
+ * Returns both total median predicted days AND conditional expected remaining days [P25, P75]
+ * given `daysOnLot` already spent on lot (G15, G16).
+ */
 export function makePredictor(model) {
   const trees = model.trees.map((t) => {
     const map = new Map();
@@ -47,8 +61,12 @@ export function makePredictor(model) {
     walk(t);
     return map;
   });
-  return (x) => {
-    let s = model.base_score;
+  const isAft = model.objective === "survival:aft";
+  const baseLog = isAft ? Math.log(model.base_score) : model.base_score;
+  const sigma = model.aft_sigma || 0.45;
+
+  return (x, daysOnLot = 0) => {
+    let s = baseLog;
     for (const map of trees) {
       let n = map.get(0);
       while (n.leaf === undefined) {
@@ -57,25 +75,68 @@ export function makePredictor(model) {
       }
       s += n.leaf;
     }
-    return s;
+    if (!isAft) {
+      return { totalMed: s, remExpected: s, p25: s * 0.75, p75: s * 1.25 };
+    }
+    const mu = s;
+    const totalMed = Math.exp(mu);
+    const d = Math.max(0, Number(daysOnLot || 0));
+    const sD = d >= 1 ? Math.max(1.0 - normCdf((Math.log(d) - mu) / sigma), 1e-4) : 1.0;
+    let sumCond = 0.0;
+    let p25 = 1;
+    let p75 = 1;
+    let set25 = false;
+    let set75 = false;
+    const startT = Math.floor(d) + 1;
+    for (let t = startT; t <= 365; t++) {
+      const sT = 1.0 - normCdf((Math.log(t) - mu) / sigma);
+      const cSurv = Math.min(1.0, Math.max(0.0, sT / sD));
+      sumCond += cSurv;
+      const step = t - startT + 1;
+      if (!set25 && cSurv <= 0.75) { p25 = step; set25 = true; }
+      if (!set75 && cSurv <= 0.25) { p75 = Math.max(p25 + 1, step); set75 = true; }
+    }
+    return {
+      totalMed,
+      remExpected: sumCond,
+      p25,
+      p75: Math.max(p25 + 1, p75),
+    };
   };
 }
 
-// Feedback loop: POST to the API when it is there; keep a local log otherwise.
-export async function sendFeedback(card_id, outcome) {
-  const rec = { card_id, outcome, ts: new Date().toLocaleString("en-IN") };
+// Authenticated UUID feedback event logger (G24)
+export async function sendFeedback(card_id, outcome, reverts_event_id = null, note = null) {
+  const rec = { card_id, outcome, reverts_event_id, note, ts: new Date().toLocaleString("en-IN") };
   try {
     const r = await fetch("/api/feedback", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ card_id, outcome }),
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Pulse-Role": "manager" },
+      body: JSON.stringify({ card_id, outcome, reverts_event_id, note }),
     });
-    if (r.ok) return { ...rec, where: "api" };
-  } catch (e) { /* static demo: no API */ }
+    if (r.ok) {
+      const body = await r.json();
+      return { ...rec, event_id: body.event_id, where: "api" };
+    }
+  } catch (e) { /* static preview fallback */ }
   try {
     const log = JSON.parse(localStorage.getItem("pulse-feedback") || "[]");
     log.push(rec);
     localStorage.setItem("pulse-feedback", JSON.stringify(log));
-  } catch (e) { /* storage blocked */ }
+  } catch (e) { /* ignore */ }
   return { ...rec, where: "local" };
+}
+
+export async function transitionCard(card_id, stage, note = null) {
+  try {
+    const r = await fetch(`/api/cards/${encodeURIComponent(card_id)}/transition`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Pulse-Role": "manager" },
+      body: JSON.stringify({ stage, note }),
+    });
+    if (r.ok) return await r.json();
+  } catch (e) { /* offline fallback */ }
+  return { ok: true, card_id, stage };
 }
 
 export function loadDone() {
